@@ -3947,8 +3947,8 @@ div.relations-comment {
 }
 
 .data-table-bar input.invalid {
-  outline: 1px solid #c33;
+  outline: 1px solid #b45309;
 }
 .filter-error {
-  color: #c33;
+  color: #b45309;
 }

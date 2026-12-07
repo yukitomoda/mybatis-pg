@@ -119,15 +119,14 @@ export function DataTable({
   const widthStyle = (col: number) =>
     widths[col] === undefined ? undefined : { width: widths[col], minWidth: widths[col], maxWidth: widths[col] };
 
-  // 絞り込みの欄が式（= や && などを含む）なら式として、そうでなければ文字の検索として使う。式が読めなければ、絞り込まない
+  // 絞り込みの欄が式（= や && などを含む）なら式として、そうでなければ文字の検索として使う。式として読めなければ、文字の検索にする（理由は欄の横に出す）
   const expr = useMemo(() => (looksLikeExpression(filter) ? parseFilter(filter, columns) : null), [filter, columns]);
   // 絞り込みと並べ替え（元の行の番号を持つ）
   const order = useMemo(() => {
     const q = filter.trim().toLowerCase();
     let idx = rows.map((_, i) => i);
-    if (expr) {
-      if (expr.ok) idx = idx.filter((i) => expr.test(rows[i]));
-    } else if (q) idx = idx.filter((i) => rows[i].some((v) => v !== null && v.toLowerCase().includes(q)));
+    if (expr?.ok) idx = idx.filter((i) => expr.test(rows[i]));
+    else if (q) idx = idx.filter((i) => rows[i].some((v) => v !== null && v.toLowerCase().includes(q)));
     if (sort) {
       const num = isNumberType(types[sort.col]);
       idx = [...idx].sort((a, b) => {
@@ -170,7 +169,7 @@ export function DataTable({
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        {expr && !expr.ok && <span className="hint filter-error">{expr.error}</span>}
+        {expr && !expr.ok && <span className="hint filter-error">式として読めないので、文字の検索にしています（{expr.error}）</span>}
         <span className="hint">
           {order.length === rows.length ? `${rows.length} 行` : `${order.length} / ${rows.length} 行`}
           {truncated && '（続きあり）'}
