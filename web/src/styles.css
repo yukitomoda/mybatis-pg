@@ -2622,7 +2622,8 @@ button.icon.suggest-relation:hover {
 
 /* 狭いときは、絞り込みの欄のほうを縮める */
 .data-table-bar > input {
-  flex: 0 1 14rem;
+  flex: 1 1 22rem;
+  max-width: 36rem;
   min-width: 6rem;
 }
 
@@ -3944,12 +3945,10 @@ div.relations-comment {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.col-filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0 0.4rem;
-  border: 1px solid #8886;
-  border-radius: 999px;
-  font-size: 0.85em;
+
+.data-table-bar input.invalid {
+  outline: 1px solid #c33;
+}
+.filter-error {
+  color: #c33;
 }
