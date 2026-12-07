@@ -3930,3 +3930,26 @@ div.relations-comment {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.column-menu-filter {
+  display: flex;
+  flex-direction: column;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid #8884;
+}
+.column-menu-filter button {
+  text-align: left;
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.col-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.4rem;
+  border: 1px solid #8886;
+  border-radius: 999px;
+  font-size: 0.85em;
+}

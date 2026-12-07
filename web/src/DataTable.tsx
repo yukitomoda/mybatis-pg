@@ -76,12 +76,18 @@ export function DataTable({
   // 隠した列（列の番号）。右クリックで切り替える。列が変わったら（別の結果を見たら）戻す
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   useEffect(() => setHidden(new Set()), [columnsKey]);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // 列ごとの絞り込み（その列が value と等しい行だけ。not なら等しくない行だけ。value が null なら NULL）。列が変わったら戻す
+  const [colFilters, setColFilters] = useState<{ col: number; value: string | null; not: boolean }[]>([]);
+  useEffect(() => setColFilters([]), [columnsKey]);
+  const [menu, setMenu] = useState<{ x: number; y: number; cell?: { col: number; value: string | null } } | null>(null);
   const shown = useMemo(() => columns.map((_, i) => i).filter((i) => !hidden.has(i)), [columns, hidden]);
-  const openMenu = (e: React.MouseEvent) => {
+  const openMenu = (e: React.MouseEvent, cell?: { col: number; value: string | null }) => {
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY });
+    e.stopPropagation();
+    setMenu({ x: e.clientX, y: e.clientY, cell });
   };
+  const addFilter = (col: number, value: string | null, not: boolean) =>
+    setColFilters((old) => [...old.filter((f) => !(f.col === col && f.value === value)), { col, value, not }]);
   // 幅を変えるドラッグの直後の click で、並べ替えないため
   const resizing = useRef(false);
 
@@ -110,6 +116,7 @@ export function DataTable({
   const order = useMemo(() => {
     const q = filter.trim().toLowerCase();
     let idx = rows.map((_, i) => i);
+    for (const f of colFilters) idx = idx.filter((i) => (rows[i][f.col] === f.value) !== f.not);
     if (q) idx = idx.filter((i) => rows[i].some((v) => v !== null && v.toLowerCase().includes(q)));
     if (sort) {
       const num = isNumberType(types[sort.col]);
@@ -123,7 +130,7 @@ export function DataTable({
       });
     }
     return idx;
-  }, [rows, types, filter, sort]);
+  }, [rows, types, filter, sort, colFilters]);
 
   /** 見えている行・列を、TSV か CSV でコピーする */
   const copy = (format: 'tsv' | 'csv') => {
@@ -149,6 +156,21 @@ export function DataTable({
           {order.length === rows.length ? `${rows.length} 行` : `${order.length} / ${rows.length} 行`}
           {truncated && '（続きあり）'}
         </span>
+        {colFilters.map((f, k) => (
+          <span key={k} className="col-filter-chip" title="この絞り込みを外す">
+            <code>
+              {columns[f.col]} {f.not ? '≠' : '='} {f.value === null ? 'NULL' : f.value}
+            </code>
+            <button
+              type="button"
+              className="link"
+              aria-label="この絞り込みを外す"
+              onClick={() => setColFilters((old) => old.filter((_, j) => j !== k))}
+            >
+              ×
+            </button>
+          </span>
+        ))}
         {actions}
         {copied && <span className="hint">コピーしました</span>}
         <TableMenu
@@ -255,6 +277,7 @@ export function DataTable({
                     }
                     title={rows[r][c] ?? 'NULL'}
                     style={widthStyle(c)}
+                    onContextMenu={(e) => openMenu(e, { col: c, value: rows[r][c] })}
                     onClick={onCell ? () => onCell(rows[r][c], types[c] ?? '') : undefined}
                   >
                     {rows[r][c] ?? 'NULL'}
@@ -269,6 +292,9 @@ export function DataTable({
         <ColumnMenu
           at={menu}
           columns={columns}
+          onFilter={(not) => menu.cell && addFilter(menu.cell.col, menu.cell.value, not)}
+          hasFilters={colFilters.length > 0}
+          onClearFilters={() => setColFilters([])}
           hidden={hidden}
           onToggle={(i) =>
             setHidden((old) => {
@@ -289,13 +315,20 @@ export function DataTable({
 /** 右クリックで開く、列の表示・非表示のメニュー（外を押すか Esc で閉じる） */
 function ColumnMenu({
   at,
+  onFilter,
+  hasFilters,
+  onClearFilters,
   columns,
   hidden,
   onToggle,
   onShowAll,
   onClose,
 }: {
-  at: { x: number; y: number };
+  at: { x: number; y: number; cell?: { col: number; value: string | null } };
+  /** 右クリックしたセルの値で絞り込む（true なら、その値を除く） */
+  onFilter: (not: boolean) => void;
+  hasFilters: boolean;
+  onClearFilters: () => void;
   columns: string[];
   hidden: Set<number>;
   onToggle: (i: number) => void;
@@ -317,6 +350,32 @@ function ColumnMenu({
   }, [onClose]);
   return (
     <div ref={box} className="column-menu" role="menu" style={{ left: at.x, top: at.y }} onContextMenu={(e) => e.preventDefault()}>
+      {at.cell && (
+        <div className="column-menu-filter">
+          {(() => {
+            const shownValue =
+              at.cell.value === null ? 'NULL' : at.cell.value.length > 30 ? `${at.cell.value.slice(0, 30)}…` : at.cell.value;
+            const name = columns[at.cell.col];
+            return (
+              <>
+                <button type="button" role="menuitem" onClick={() => (onFilter(false), onClose())}>
+                  フィルター: {name} = {shownValue}
+                </button>
+                <button type="button" role="menuitem" onClick={() => (onFilter(true), onClose())}>
+                  除外: {name} ≠ {shownValue}
+                </button>
+              </>
+            );
+          })()}
+        </div>
+      )}
+      {hasFilters && (
+        <div className="column-menu-filter">
+          <button type="button" role="menuitem" onClick={() => (onClearFilters(), onClose())}>
+            絞り込みをすべて外す
+          </button>
+        </div>
+      )}
       <div className="column-menu-head">
         <span>
           列の表示（{columns.length - hidden.size} / {columns.length}）
