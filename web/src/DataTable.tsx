@@ -65,6 +65,7 @@ export function DataTable({
   checked?: Set<number>;
   onCheck?: (rows: Set<number>) => void;
 }) {
+  const allColumns = columns;
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<{ col: number; desc: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -72,6 +73,15 @@ export function DataTable({
   const [widths, setWidths] = useState<Record<number, number>>({});
   const columnsKey = columns.join('\u0000');
   useEffect(() => setWidths({}), [columnsKey]);
+  // 隠した列（列の番号）。右クリックで切り替える。列が変わったら（別の結果を見たら）戻す
+  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  useEffect(() => setHidden(new Set()), [columnsKey]);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const shown = useMemo(() => columns.map((_, i) => i).filter((i) => !hidden.has(i)), [columns, hidden]);
+  const openMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
   // 幅を変えるドラッグの直後の click で、並べ替えないため
   const resizing = useRef(false);
 
@@ -115,9 +125,10 @@ export function DataTable({
     return idx;
   }, [rows, types, filter, sort]);
 
-  /** 見えている行を、TSV か CSV でコピーする */
+  /** 見えている行・列を、TSV か CSV でコピーする */
   const copy = (format: 'tsv' | 'csv') => {
-    const visible = order.map((i) => rows[i]);
+    const visible = order.map((i) => shown.map((c) => rows[i][c]));
+    const columns = shown.map((c) => allColumns[c]);
     const esc = (v: string | null) => (v === null ? '' : v.replace(/[\t\n\r]/g, ' '));
     const text = format === 'csv' ? toCsv(columns, visible) : [columns.join('\t'), ...visible.map((r) => r.map(esc).join('\t'))].join('\n');
     navigator.clipboard.writeText(text).then(
@@ -147,7 +158,7 @@ export function DataTable({
           ]}
         />
       </div>
-      <div className="data-table-scroll">
+      <div className="data-table-scroll" onContextMenu={openMenu}>
         <table>
           <thead>
             <tr>
@@ -170,7 +181,7 @@ export function DataTable({
               )}
               {onRow && <th className="row-action" aria-label="関連データ" />}
               {lead && <th className="lead">{lead.header}</th>}
-              {columns.map((c, i) => (
+              {shown.map((i) => (
                 <th
                   key={i}
                   className={i === target ? 'target' : undefined}
@@ -181,7 +192,7 @@ export function DataTable({
                     setSort(sort?.col === i ? (sort.desc ? null : { col: i, desc: true }) : { col: i, desc: false });
                   }}
                 >
-                  {c}
+                  {columns[i]}
                   {sort?.col === i && <span className="sort-mark">{sort.desc ? ' ▼' : ' ▲'}</span>}
                   <span
                     className="col-resize"
@@ -234,18 +245,19 @@ export function DataTable({
                   </td>
                 )}
                 {lead && <td className="lead">{lead.cells[r]}</td>}
-                {rows[r].map((v, c) => (
+                {shown.map((c) => (
                   <td
                     key={c}
                     className={
-                      [c === target ? 'target' : '', v === null ? 'null' : '', onCell ? 'insertable' : ''].filter(Boolean).join(' ') ||
-                      undefined
+                      [c === target ? 'target' : '', rows[r][c] === null ? 'null' : '', onCell ? 'insertable' : '']
+                        .filter(Boolean)
+                        .join(' ') || undefined
                     }
-                    title={v ?? 'NULL'}
+                    title={rows[r][c] ?? 'NULL'}
                     style={widthStyle(c)}
-                    onClick={onCell ? () => onCell(v, types[c] ?? '') : undefined}
+                    onClick={onCell ? () => onCell(rows[r][c], types[c] ?? '') : undefined}
                   >
-                    {v ?? 'NULL'}
+                    {rows[r][c] ?? 'NULL'}
                   </td>
                 ))}
               </tr>
@@ -253,6 +265,75 @@ export function DataTable({
           </tbody>
         </table>
       </div>
+      {menu && (
+        <ColumnMenu
+          at={menu}
+          columns={columns}
+          hidden={hidden}
+          onToggle={(i) =>
+            setHidden((old) => {
+              const next = new Set(old);
+              if (next.has(i)) next.delete(i);
+              else next.add(i);
+              return next;
+            })
+          }
+          onShowAll={() => setHidden(new Set())}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 右クリックで開く、列の表示・非表示のメニュー（外を押すか Esc で閉じる） */
+function ColumnMenu({
+  at,
+  columns,
+  hidden,
+  onToggle,
+  onShowAll,
+  onClose,
+}: {
+  at: { x: number; y: number };
+  columns: string[];
+  hidden: Set<number>;
+  onToggle: (i: number) => void;
+  onShowAll: () => void;
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, [onClose]);
+  return (
+    <div ref={box} className="column-menu" role="menu" style={{ left: at.x, top: at.y }} onContextMenu={(e) => e.preventDefault()}>
+      <div className="column-menu-head">
+        <span>
+          列の表示（{columns.length - hidden.size} / {columns.length}）
+        </span>
+        <button type="button" className="link" disabled={hidden.size === 0} onClick={onShowAll}>
+          すべて表示
+        </button>
+      </div>
+      <ul>
+        {columns.map((c, i) => (
+          <li key={i}>
+            <label>
+              <input type="checkbox" checked={!hidden.has(i)} onChange={() => onToggle(i)} /> {c}
+            </label>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
