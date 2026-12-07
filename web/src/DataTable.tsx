@@ -1,6 +1,7 @@
-// 結果ビューの表: 並べ替え・絞り込み・TSV でコピー・強調する列・セルを押してパラメータに値を入れる
+// 結果ビューの表: 並べ替え・絞り込み（文字の検索か、列を使った式）・TSV でコピー・強調する列・セルを押してパラメータに値を入れる
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PValue } from './params';
+import { appendCondition, cellCondition, looksLikeExpression, parseFilter } from './filterExpr';
 
 const NUMBER_TYPES = /^(int2|int4|int8|smallint|integer|bigint|numeric|decimal|float4|float8|real|double precision|serial|bigserial|oid)\b/;
 const STRING_TYPES = /^(text|varchar|character|bpchar|char|name|citext|"char")\b/;
@@ -20,6 +21,14 @@ export function cellToParam(text: string | null, type: string): PValue {
   // 列挙型・uuid・jsonb など: その型でバインドする（配列の _int4 は int4[]）
   return { t: 'pg', type: t.startsWith('_') ? `${t.slice(1)}[]` : type, v: text };
 }
+
+const FILTER_HELP = [
+  '文字を入れると、どこかの列にその文字を含む行だけを出します。',
+  '式も書けます（= や && などを含むと式として読みます）:',
+  '  列 = 値 / 列 != 値 / 列 is-null / 列 is-empty',
+  '  式 && 式 / 式 || 式 / ! 式 / ( 式 )',
+  '空白や記号を含む列名・値は "..." で囲みます。',
+].join('\n');
 
 const isNumberType = (type: string | undefined) => !!type && NUMBER_TYPES.test(type.toLowerCase());
 
@@ -76,12 +85,16 @@ export function DataTable({
   // 隠した列（列の番号）。右クリックで切り替える。列が変わったら（別の結果を見たら）戻す
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   useEffect(() => setHidden(new Set()), [columnsKey]);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; cell?: { col: number; value: string | null } } | null>(null);
   const shown = useMemo(() => columns.map((_, i) => i).filter((i) => !hidden.has(i)), [columns, hidden]);
-  const openMenu = (e: React.MouseEvent) => {
+  const openMenu = (e: React.MouseEvent, cell?: { col: number; value: string | null }) => {
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY });
+    e.stopPropagation();
+    setMenu({ x: e.clientX, y: e.clientY, cell });
   };
+  /** 右クリックしたセルの値での条件を、絞り込みの欄の式に足す */
+  const addFilter = (col: number, value: string | null, not: boolean) =>
+    setFilter((old) => appendCondition(old, cellCondition(columns[col], value, not)));
   // 幅を変えるドラッグの直後の click で、並べ替えないため
   const resizing = useRef(false);
 
@@ -106,11 +119,14 @@ export function DataTable({
   const widthStyle = (col: number) =>
     widths[col] === undefined ? undefined : { width: widths[col], minWidth: widths[col], maxWidth: widths[col] };
 
+  // 絞り込みの欄が式（= や && などを含む）なら式として、そうでなければ文字の検索として使う。式として読めなければ、文字の検索にする（理由は欄の横に出す）
+  const expr = useMemo(() => (looksLikeExpression(filter) ? parseFilter(filter, columns) : null), [filter, columns]);
   // 絞り込みと並べ替え（元の行の番号を持つ）
   const order = useMemo(() => {
     const q = filter.trim().toLowerCase();
     let idx = rows.map((_, i) => i);
-    if (q) idx = idx.filter((i) => rows[i].some((v) => v !== null && v.toLowerCase().includes(q)));
+    if (expr?.ok) idx = idx.filter((i) => expr.test(rows[i]));
+    else if (q) idx = idx.filter((i) => rows[i].some((v) => v !== null && v.toLowerCase().includes(q)));
     if (sort) {
       const num = isNumberType(types[sort.col]);
       idx = [...idx].sort((a, b) => {
@@ -123,7 +139,7 @@ export function DataTable({
       });
     }
     return idx;
-  }, [rows, types, filter, sort]);
+  }, [rows, types, filter, sort, expr]);
 
   /** 見えている行・列を、TSV か CSV でコピーする */
   const copy = (format: 'tsv' | 'csv') => {
@@ -144,7 +160,16 @@ export function DataTable({
   return (
     <div className="data-table">
       <div className="data-table-bar">
-        <input type="search" placeholder="絞り込む" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input
+          type="search"
+          className={expr && !expr.ok ? 'invalid' : undefined}
+          placeholder="絞り込む（文字、または name = taro && !(note is-null) のような式）"
+          title={FILTER_HELP}
+          aria-invalid={expr ? !expr.ok : undefined}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        {expr && !expr.ok && <span className="hint filter-error">式として読めないので、文字の検索にしています（{expr.error}）</span>}
         <span className="hint">
           {order.length === rows.length ? `${rows.length} 行` : `${order.length} / ${rows.length} 行`}
           {truncated && '（続きあり）'}
@@ -255,6 +280,7 @@ export function DataTable({
                     }
                     title={rows[r][c] ?? 'NULL'}
                     style={widthStyle(c)}
+                    onContextMenu={(e) => openMenu(e, { col: c, value: rows[r][c] })}
                     onClick={onCell ? () => onCell(rows[r][c], types[c] ?? '') : undefined}
                   >
                     {rows[r][c] ?? 'NULL'}
@@ -269,6 +295,9 @@ export function DataTable({
         <ColumnMenu
           at={menu}
           columns={columns}
+          onFilter={(not) => menu.cell && addFilter(menu.cell.col, menu.cell.value, not)}
+          hasFilters={filter !== ''}
+          onClearFilters={() => setFilter('')}
           hidden={hidden}
           onToggle={(i) =>
             setHidden((old) => {
@@ -289,13 +318,20 @@ export function DataTable({
 /** 右クリックで開く、列の表示・非表示のメニュー（外を押すか Esc で閉じる） */
 function ColumnMenu({
   at,
+  onFilter,
+  hasFilters,
+  onClearFilters,
   columns,
   hidden,
   onToggle,
   onShowAll,
   onClose,
 }: {
-  at: { x: number; y: number };
+  at: { x: number; y: number; cell?: { col: number; value: string | null } };
+  /** 右クリックしたセルの値での条件を、絞り込みの欄の式に足す（true なら、その値を除く） */
+  onFilter: (not: boolean) => void;
+  hasFilters: boolean;
+  onClearFilters: () => void;
   columns: string[];
   hidden: Set<number>;
   onToggle: (i: number) => void;
@@ -317,6 +353,32 @@ function ColumnMenu({
   }, [onClose]);
   return (
     <div ref={box} className="column-menu" role="menu" style={{ left: at.x, top: at.y }} onContextMenu={(e) => e.preventDefault()}>
+      {at.cell && (
+        <div className="column-menu-filter">
+          {(() => {
+            const shownValue =
+              at.cell.value === null ? 'NULL' : at.cell.value.length > 30 ? `${at.cell.value.slice(0, 30)}…` : at.cell.value;
+            const name = columns[at.cell.col];
+            return (
+              <>
+                <button type="button" role="menuitem" onClick={() => (onFilter(false), onClose())}>
+                  フィルター: {name} = {shownValue}
+                </button>
+                <button type="button" role="menuitem" onClick={() => (onFilter(true), onClose())}>
+                  除外: {name} ≠ {shownValue}
+                </button>
+              </>
+            );
+          })()}
+        </div>
+      )}
+      {hasFilters && (
+        <div className="column-menu-filter">
+          <button type="button" role="menuitem" onClick={() => (onClearFilters(), onClose())}>
+            絞り込みを消す
+          </button>
+        </div>
+      )}
       <div className="column-menu-head">
         <span>
           列の表示（{columns.length - hidden.size} / {columns.length}）
